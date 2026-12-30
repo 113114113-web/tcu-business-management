@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>實作 8-2-6 桑基圖（Sankey Diagram）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; margin:0; padding:24px;
+         background:#f1f5f9; color:#1e293b; display:flex; justify-content:center; }
+  .card { background:#fff; border-radius:16px; box-shadow:0 8px 30px rgba(15,23,42,.12);
+          padding:24px 28px; width:min(960px,100%); }
+  h1 { font-size:22px; margin:0 0 6px; text-align:center; }
+  .sub { text-align:center; color:#64748b; font-size:14px; margin-bottom:12px; }
+  svg { width:100%; height:auto; display:block; }
+  .axis { stroke:#94a3b8; stroke-width:1; }
+  .grid { stroke:#e2e8f0; stroke-width:1; }
+  .tick { font-size:12px; fill:#475569; }
+  .axis-label { font-size:13px; fill:#334155; font-weight:600; }
+  .note { color:#64748b; font-size:13px; text-align:center; margin-top:10px; }
+  #msg { color:#dc2626; text-align:center; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>實作 8-2-6 桑基圖（Sankey Diagram）</h1>
+  <div class="sub">學校經費來源與用途流向（萬元）（資料來源：外部檔案 8-2-6.csv）</div>
+  <svg id="chart" viewBox="0 0 900 540" role="img"></svg>
+  <div class="note">左邊是經費來源、右邊是用途，帶子越寬代表金額越大。</div>
+  <p id="msg"></p>
+</div>
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('chart');
+const COLORS = ['#2563eb','#f97316','#16a34a','#db2777','#7c3aed','#0891b2','#ca8a04','#dc2626'];
+function el(name, attrs, text) {
+  const e = document.createElementNS(NS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  svg.appendChild(e); return e;
+}
+// 簡易 CSV 解析（本作業資料不含引號與逗號欄位）
+function parseCSV(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const head = lines[0].split(',').map(s => s.trim());
+  return lines.slice(1).filter(l => l.trim()).map(line => {
+    const v = line.split(',').map(s => s.trim()); const o = {};
+    head.forEach((h, i) => { o[h] = isNaN(v[i]) || v[i] === '' ? v[i] : Number(v[i]); });
+    return o;
+  });
+}
+// 畫座標軸與格線，回傳座標換算函式
+function axes(xMin, xMax, yMin, yMax, xLabel, yLabel, xTicks, yTicks) {
+  const L=80, R=860, T=30, B=470;
+  const X = v => L + (v-xMin)/(xMax-xMin)*(R-L);
+  const Y = v => B - (v-yMin)/(yMax-yMin)*(B-T);
+  yTicks.forEach(t => { el('line',{x1:L,x2:R,y1:Y(t),y2:Y(t),'class':'grid'});
+    el('text',{x:L-8,y:Y(t)+4,'text-anchor':'end','class':'tick'}, t.toLocaleString()); });
+  xTicks.forEach(t => el('text',{x:X(t.v),y:B+22,'text-anchor':'middle','class':'tick'}, t.label));
+  el('line',{x1:L,x2:R,y1:B,y2:B,'class':'axis'});
+  el('line',{x1:L,x2:L,y1:T,y2:B,'class':'axis'});
+  el('text',{x:(L+R)/2,y:525,'text-anchor':'middle','class':'axis-label'}, xLabel);
+  el('text',{x:22,y:(T+B)/2,'text-anchor':'middle','class':'axis-label',
+             transform:'rotate(-90 22 '+((T+B)/2)+')'}, yLabel);
+  return {X, Y, L, R, T, B};
+}
+function ticks(min, max, n) {
+  const step = (max-min)/n, out=[];
+  for (let i=0;i<=n;i++) out.push(Math.round((min+step*i)*10)/10);
+  return out;
+}
+fetch('8-2-6.csv')
+  .then(r => { if (!r.ok) throw new Error('讀不到 8-2-6.csv'); return r.text(); })
+  .then(text => draw(parseCSV(text)))
+  .catch(err => { document.getElementById('msg').textContent =
+    '無法讀取 8-2-6.csv，請確認 html 與 csv 放在同一資料夾，並用本機伺服器（例如 VS Code Live Server）開啟，不要直接雙擊檔案。'; });
+function draw(data) {
+  const sources = [...new Set(data.map(d => d.source))];
+  const targets = [...new Set(data.map(d => d.target))];
+  const sum = (list, key, val) => list.filter(d => d[key] === val)
+                                      .reduce((s, d) => s + d.value, 0);
+  const total = data.reduce((s, d) => s + d.value, 0);
+  const TOP = 40, H = 440, GAP = 26;
+  function layout(names, key) {
+    const pos = {}; let y = TOP;
+    const scale = (H - GAP * (names.length - 1)) / total;
+    names.forEach(n => { const h = sum(data, key, n) * scale;
+                         pos[n] = {y, h, used: 0, total: sum(data, key, n)}; y += h + GAP; });
+    return {pos, scale};
+  }
+  const S = layout(sources, 'source'), T = layout(targets, 'target');
+  data.forEach(d => {
+    const s = S.pos[d.source], t = T.pos[d.target];
+    const h = d.value * S.scale;
+    const y1 = s.y + s.used, y2 = t.y + t.used; s.used += h; t.used += h;
+    const x1 = 210, x2 = 690;
+    el('path', {d: 'M'+x1+' '+y1+' C450 '+y1+', 450 '+y2+', '+x2+' '+y2+
+                   ' L'+x2+' '+(y2+h)+' C450 '+(y2+h)+', 450 '+(y1+h)+', '+x1+' '+(y1+h)+' Z',
+                fill: COLORS[sources.indexOf(d.source)], opacity:.4});
+  });
+  sources.forEach((n, i) => { const p = S.pos[n];
+    el('rect', {x:190, y:p.y, width:20, height:p.h, fill:COLORS[i]});
+    el('text', {x:180, y:p.y+p.h/2+4, 'text-anchor':'end', 'class':'tick'}, n + ' ' + p.total);
+  });
+  targets.forEach((n, i) => { const p = T.pos[n];
+    el('rect', {x:690, y:p.y, width:20, height:p.h, fill:COLORS[(i+3) % COLORS.length]});
+    el('text', {x:720, y:p.y+p.h/2+4, 'class':'tick'}, n + ' ' + p.total);
+  });
+}
+</script>
+</body>
+</html>
